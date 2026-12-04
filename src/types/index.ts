@@ -63,6 +63,7 @@ export interface ISupplierInvoiceProduct {
   frameQuantity: number;
   unitCost: number;
   totalCost: number;
+  place?: string;
 }
 
 export interface ISupplierPaymentRecord {

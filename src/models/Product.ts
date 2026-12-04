@@ -14,6 +14,7 @@ export interface IProduct extends Document {
   stockStatus: 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK';
   stockBatchDate?: string;
   stockBatchType?: 'NEW STOCK' | 'OLD STOCK';
+  place?: string;
   active: boolean;
   createdBy: string;
   createdAt: Date;
@@ -46,6 +47,7 @@ const ProductSchema = new Schema<IProduct>(
     lowStockThreshold: { type: Number, min: 0, default: 5 },
     stockBatchDate: { type: String, default: '', trim: true },
     stockBatchType: { type: String, enum: ['NEW STOCK', 'OLD STOCK', ''], default: '' },
+    place: { type: String, default: '', trim: true },
     active: { type: Boolean, default: true },
     createdBy: { type: String, default: 'ADMIN', trim: true },
   },
@@ -68,6 +70,7 @@ const ProductSchema = new Schema<IProduct>(
         }
         ret.frameQuantity = ret.productType === 'FRAME' ? qty : 0;
         ret.lensQuantity = ret.productType === 'LENS' ? qty : 0;
+        ret.place = ret.place || '';
         ret.stockBatchDate = ret.stockBatchDate || (ret.createdAt ? new Date(ret.createdAt).toISOString().split('T')[0] : '');
         return ret;
       },

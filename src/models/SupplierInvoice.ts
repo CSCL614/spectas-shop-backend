@@ -38,6 +38,7 @@ const SupplierInvoiceProductSchema = new Schema(
     frameQuantity: { type: Number, min: 0, default: 0 },
     unitCost: { type: Number, min: 0, default: 0 },
     totalCost: { type: Number, min: 0, default: 0 },
+    place: { type: String, default: '', trim: true },
   },
   { _id: true }
 );

@@ -90,6 +90,7 @@ export const getProducts = async (req: AuthRequest, res: Response): Promise<void
         { brandName: reg },
         { brandUniqueNumber: reg },
         { productIdentification: reg },
+        { place: reg },
       ];
     }
 
@@ -159,7 +160,7 @@ export const searchCatalog = async (req: AuthRequest, res: Response): Promise<vo
 
     // Return all matching active products (no premature 50 limit truncation)
     const products = await Product.find(query)
-      .limit(500)
+      .limit(2000)
       .select('-__v')
       .sort({ brandName: 1, productIdentification: 1, createdAt: -1 });
 
@@ -214,6 +215,7 @@ export const createProduct = async (req: AuthRequest, res: Response): Promise<vo
       costPrice = 0,
       quantity = 0,
       lowStockThreshold = 5,
+      place = '',
     } = req.body;
 
     if (!brandName || !productType || !brandUniqueNumber || price === undefined) {
@@ -252,6 +254,7 @@ export const createProduct = async (req: AuthRequest, res: Response): Promise<vo
       frameQuantity: cleanType === 'FRAME' ? numQty : 0,
       lensQuantity: cleanType === 'LENS' ? numQty : 0,
       lowStockThreshold: Math.max(0, parseInt(String(lowStockThreshold || 5), 10)),
+      place: String(place || '').trim(),
       createdBy: req.user?.username || 'ADMIN',
     });
 
@@ -312,6 +315,7 @@ export const updateProduct = async (req: AuthRequest, res: Response): Promise<vo
       costPrice,
       quantity,
       lowStockThreshold,
+      place,
     } = req.body;
 
     if (brandUniqueNumber) {
@@ -348,6 +352,9 @@ export const updateProduct = async (req: AuthRequest, res: Response): Promise<vo
     }
     if (lowStockThreshold !== undefined) {
       product.lowStockThreshold = Math.max(0, parseInt(String(lowStockThreshold), 10));
+    }
+    if (place !== undefined) {
+      product.place = String(place).trim();
     }
 
     // Explicit Stock Adjustment Handling
@@ -497,7 +504,7 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
     workbook.creator = 'SRI SAI SMART OPTICALS';
     const worksheet = workbook.addWorksheet('Master Products');
 
-    // Expected Excel Format: Unique Number, Company Name, Frames, Lenses, Quantity, Cost Price, Original Selling Price
+    // Expected Excel Format: Unique Number, Company Name, Frames, Lenses, Quantity, Cost Price, Original Selling Price, Product Name, Place
     worksheet.columns = [
       { header: 'Unique Number', key: 'brandUniqueNumber', width: 18 },
       { header: 'Company Name', key: 'brandName', width: 22 },
@@ -507,6 +514,7 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
       { header: 'Cost Price', key: 'costPrice', width: 16 },
       { header: 'Original Selling Price', key: 'price', width: 22 },
       { header: 'Product Name', key: 'productName', width: 32 },
+      { header: 'Place', key: 'place', width: 18 },
     ];
 
     // Style Header Row
@@ -525,7 +533,7 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
     // If Lens: "-" in Frames, "Lenses" in Lenses
     const sampleRows = [
       {
-        brandUniqueNumber: 'STK-1001',
+        brandUniqueNumber: 'RB1001',
         brandName: 'Ray-Ban',
         frames: 'Frames',
         lenses: '-',
@@ -533,9 +541,10 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
         costPrice: 2800,
         price: 4500,
         productName: 'Ray-Ban Aviator Classic',
+        place: 'Cupboard',
       },
       {
-        brandUniqueNumber: 'STK-1002',
+        brandUniqueNumber: 'ES2001',
         brandName: 'Essilor',
         frames: '-',
         lenses: 'Lenses',
@@ -543,9 +552,10 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
         costPrice: 1500,
         price: 2500,
         productName: 'Essilor Crizal Prevencia Lens',
+        place: 'Shelf A',
       },
       {
-        brandUniqueNumber: 'STK-1003',
+        brandUniqueNumber: 'OK3001',
         brandName: 'Oakley',
         frames: 'Frames',
         lenses: '-',
@@ -553,6 +563,7 @@ export const downloadMasterProductTemplate = async (_req: AuthRequest, res: Resp
         costPrice: 3200,
         price: 5200,
         productName: 'Oakley Holbrook Frame',
+        place: 'Store Room',
       },
     ];
 
@@ -599,6 +610,7 @@ export const exportProductsExcel = async (_req: AuthRequest, res: Response): Pro
       { header: 'Cost Price', key: 'costPrice', width: 16 },
       { header: 'Original Selling Price', key: 'price', width: 22 },
       { header: 'Product Name', key: 'productName', width: 32 },
+      { header: 'Place', key: 'place', width: 18 },
       { header: 'Stock Status', key: 'stockStatus', width: 16 },
     ];
 
@@ -623,6 +635,7 @@ export const exportProductsExcel = async (_req: AuthRequest, res: Response): Pro
         costPrice: p.costPrice || 0,
         price: p.price,
         productName: p.productIdentification || `${p.brandName} (${p.productType})`,
+        place: p.place || '',
         stockStatus: pJson.stockStatus,
       });
     });
@@ -663,6 +676,8 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
     const updateMode = req.query.updateStock === 'true'; // If true, updates stock; if false, updates only details & prices, protecting existing stock!
     const errors: { rowNumber: number; field: string; error: string; rawValue?: any }[] = [];
     let successCount = 0;
+    let createdCount = 0;
+    let updatedCount = 0;
 
     const seenInFile = new Set<string>();
 
@@ -671,16 +686,44 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
     const colMap: Record<string, number> = {};
     headerRow.eachCell((cell, colNumber) => {
       const txt = String(cell.value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (txt.includes('sticker') || txt.includes('unique') || txt.includes('code') || txt === 'id') colMap['brandUniqueNumber'] = colNumber;
+      if (txt.includes('unique')) colMap['brandUniqueNumber'] = colNumber;
       else if (txt.includes('company') || (txt.includes('brand') && !txt.includes('unique'))) colMap['brandName'] = colNumber;
       else if (txt === 'frames' || txt === 'frame') colMap['frames'] = colNumber;
       else if (txt === 'lenses' || txt === 'lens' || txt === 'lense') colMap['lenses'] = colNumber;
       else if (txt.includes('type') || txt.includes('category')) colMap['productType'] = colNumber;
-      else if (txt.includes('quantity') || txt === 'qty' || txt === 'stock' || txt.includes('total')) colMap['quantity'] = colNumber;
-      else if (txt.includes('cost')) colMap['costPrice'] = colNumber;
+      else if (txt.includes('quantity') || txt === 'qty' || txt === 'stock' || txt.includes('available') || txt.includes('total')) colMap['quantity'] = colNumber;
+      else if (txt.includes('cost') || txt.includes('wholesale')) colMap['costPrice'] = colNumber;
       else if (txt.includes('selling') || txt.includes('price') || txt.includes('mrp')) colMap['price'] = colNumber;
+      else if (txt === 'place' || txt.includes('storageplace') || txt.includes('location') || txt.includes('shelf') || txt.includes('rack')) colMap['place'] = colNumber;
       else if (txt.includes('product') || txt.includes('identification') || txt.includes('model') || txt.includes('name')) colMap['productName'] = colNumber;
     });
+
+    if (!colMap['brandUniqueNumber']) {
+      res.status(400).json({
+        success: false,
+        message: 'Mandatory column "Unique Number" is missing from Excel header. Please download and use the Master Product Template.',
+        data: null,
+      });
+      return;
+    }
+
+    if (!colMap['brandName']) {
+      res.status(400).json({
+        success: false,
+        message: 'Mandatory column "Company Name" (Brand Name) is missing from Excel header.',
+        data: null,
+      });
+      return;
+    }
+
+    if (!colMap['price']) {
+      res.status(400).json({
+        success: false,
+        message: 'Mandatory column "Original Selling Price" is missing from Excel header.',
+        data: null,
+      });
+      return;
+    }
 
     const getCellVal = (row: ExcelJS.Row, idx?: number) => {
       if (!idx) return '';
@@ -697,24 +740,25 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
     });
 
     for (const { rowNumber, row } of rowsData) {
-      const brandUniqueNumber = getCellVal(row, colMap['brandUniqueNumber'] || (colMap['productType'] ? 3 : 1));
-      const brandName = getCellVal(row, colMap['brandName'] || (colMap['productType'] ? 1 : 2));
-      const rawFrames = getCellVal(row, colMap['frames'] || (colMap['productType'] ? 0 : 3));
-      const rawLenses = getCellVal(row, colMap['lenses'] || (colMap['productType'] ? 0 : 4));
-      const rawQuantity = getCellVal(row, colMap['quantity'] || (colMap['productType'] ? 4 : 5));
-      const rawCost = getCellVal(row, colMap['costPrice'] || (colMap['productType'] ? 9 : 6));
-      const rawPrice = getCellVal(row, colMap['price'] || (colMap['productType'] ? 8 : 7));
-      const productName = getCellVal(row, colMap['productName'] || (colMap['productType'] ? 7 : 8));
+      const brandUniqueNumber = getCellVal(row, colMap['brandUniqueNumber']);
+      const brandName = getCellVal(row, colMap['brandName']);
+      const rawFrames = getCellVal(row, colMap['frames']);
+      const rawLenses = getCellVal(row, colMap['lenses']);
+      const rawQuantity = getCellVal(row, colMap['quantity']);
+      const rawCost = getCellVal(row, colMap['costPrice']);
+      const rawPrice = getCellVal(row, colMap['price']);
+      const productName = getCellVal(row, colMap['productName']);
+      const place = colMap['place'] ? getCellVal(row, colMap['place']) : '';
 
-      if (!brandName && !brandUniqueNumber) continue; // skip blank row
+      if (!brandName && !brandUniqueNumber && !rawPrice) continue; // skip completely blank row
 
-      if (!brandName) {
-        errors.push({ rowNumber, field: 'Company Name', error: 'Company/Brand name is required' });
+      if (!brandUniqueNumber) {
+        errors.push({ rowNumber, field: 'Unique Number', error: 'Unique Number is mandatory for every product row' });
         continue;
       }
 
-      if (!brandUniqueNumber) {
-        errors.push({ rowNumber, field: 'Unique Number', error: 'Unique number is required' });
+      if (!brandName) {
+        errors.push({ rowNumber, field: 'Company Name', error: 'Company/Brand name is required' });
         continue;
       }
 
@@ -723,7 +767,8 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
         errors.push({
           rowNumber,
           field: 'Unique Number',
-          error: `Duplicate product identification number "${cleanUnique}" found in sheet`,
+          error: `Duplicate Unique Number "${cleanUnique}" found in Excel file`,
+          rawValue: cleanUnique,
         });
         continue;
       }
@@ -781,6 +826,7 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
         existing.brandName = brandName;
         existing.productType = productType;
         if (productName) existing.productIdentification = productName;
+        if (place) existing.place = place;
         existing.price = price;
         if (costPrice > 0) existing.costPrice = costPrice;
 
@@ -808,6 +854,7 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
           });
         }
         await existing.save();
+        updatedCount++;
         successCount++;
       } else {
         // Create new product
@@ -821,6 +868,7 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
           quantity,
           frameQuantity,
           lensQuantity,
+          place: place || '',
           createdBy: req.user?.username || 'ADMIN',
         });
 
@@ -830,7 +878,7 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
             productId: newProduct._id,
             brandName,
             productType,
-            movementType: 'INITIAL_STOCK',
+            movementType: 'OPENING_STOCK',
             quantity,
             previousStock: 0,
             newStock: quantity,
@@ -841,16 +889,19 @@ export const importProductsExcel = async (req: AuthRequest, res: Response): Prom
             time: getIndianTimeStr(),
           });
         }
+        createdCount++;
         successCount++;
       }
     }
 
     res.json({
       success: true,
-      message: `Master products import completed: ${successCount} successful, ${errors.length} error(s)`,
+      message: `Master products import completed: ${successCount} successful (${createdCount} created, ${updatedCount} updated), ${errors.length} error(s)`,
       data: {
         totalRows: rowsData.length,
         successCount,
+        createdCount,
+        updatedCount,
         errorCount: errors.length,
         errors,
       },

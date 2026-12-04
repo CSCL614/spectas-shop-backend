@@ -1134,6 +1134,102 @@ export const exportSupplierInvoicesExcel = async (_req: AuthRequest, res: Respon
   }
 };
 
+// GET /api/suppliers/import-template
+export const downloadSupplierImportTemplate = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'SRI SAI SMART OPTICALS';
+    const worksheet = workbook.addWorksheet('Supplier Invoices Import');
+
+    worksheet.columns = [
+      { header: 'Supplier Name', key: 'supplierName', width: 24 },
+      { header: 'Contact Person', key: 'contactPerson', width: 20 },
+      { header: 'Invoice Number', key: 'invoiceNumber', width: 18 },
+      { header: 'Invoice Date', key: 'invoiceDate', width: 14 },
+      { header: 'Invoice Time', key: 'invoiceTime', width: 14 },
+      { header: 'Brand Name', key: 'brandName', width: 18 },
+      { header: 'Product Identification', key: 'productIdentification', width: 26 },
+      { header: 'Unique Number', key: 'uniqueNumber', width: 16 },
+      { header: 'Category', key: 'category', width: 14 },
+      { header: 'Quantity', key: 'quantity', width: 12 },
+      { header: 'Price', key: 'price', width: 14 },
+      { header: 'Place', key: 'place', width: 18 },
+      { header: 'Net Invoice Amount', key: 'netInvoiceAmount', width: 20 },
+      { header: 'Advance Amount', key: 'advanceAmount', width: 16 },
+      { header: 'Payment Method', key: 'paymentMethod', width: 16 },
+    ];
+
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF172554' },
+    };
+    headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
+    headerRow.height = 26;
+
+    const sampleRows = [
+      {
+        supplierName: 'Luxottica India',
+        contactPerson: 'Vikram Malhotra',
+        invoiceNumber: 'LUX-2026-101',
+        invoiceDate: getIndianDateStr(),
+        invoiceTime: '11:30 AM',
+        brandName: 'Ray-Ban',
+        productIdentification: 'RB Classic Aviator',
+        uniqueNumber: 'RB1001',
+        category: 'Frame',
+        quantity: 10,
+        price: 2500,
+        place: 'Cupboard',
+        netInvoiceAmount: 40000,
+        advanceAmount: 15000,
+        paymentMethod: 'Bank Transfer',
+      },
+      {
+        supplierName: 'Luxottica India',
+        contactPerson: 'Vikram Malhotra',
+        invoiceNumber: 'LUX-2026-101',
+        invoiceDate: getIndianDateStr(),
+        invoiceTime: '11:30 AM',
+        brandName: 'Essilor',
+        productIdentification: 'Crizal Blue Cut Lens',
+        uniqueNumber: 'ES2001',
+        category: 'Lens',
+        quantity: 10,
+        price: 1500,
+        place: 'Shelf A',
+        netInvoiceAmount: 40000,
+        advanceAmount: 15000,
+        paymentMethod: 'Bank Transfer',
+      },
+    ];
+
+    sampleRows.forEach((row) => worksheet.addRow(row));
+    worksheet.eachRow((row, rowNumber) => {
+      if (rowNumber > 1) {
+        row.alignment = { vertical: 'middle' };
+        row.height = 20;
+      }
+    });
+
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="Supplier_Invoices_Import_Template.xlsx"'
+    );
+
+    await workbook.xlsx.write(res);
+    res.end();
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message, data: null });
+  }
+};
+
 // POST /api/suppliers/import-excel
 export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -1172,6 +1268,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
         else if (text.includes('category') || text.includes('product type') || text === 'type') tempMap.category = colNumber;
         else if (text.includes('qty') || text.includes('quantity')) tempMap.quantity = colNumber;
         else if (text.includes('price') || text.includes('rate') || text.includes('unit cost') || text.includes('cost')) tempMap.price = colNumber;
+        else if (text === 'place' || text.includes('storage place') || text.includes('location') || text.includes('shelf') || text.includes('rack')) tempMap.place = colNumber;
         else if (text.includes('net') || text.includes('total amount') || text.includes('invoice amount')) tempMap.netInvoiceAmount = colNumber;
         else if (text.includes('advance')) tempMap.advanceAmount = colNumber;
         else if (text.includes('method') || text.includes('payment mode') || text.includes('payment type')) tempMap.paymentMethod = colNumber;
@@ -1251,6 +1348,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
       const category: 'FRAME' | 'LENS' = rawCat.includes('LENS') ? 'LENS' : 'FRAME';
       const quantity = Math.max(1, parseInt(getVal(colMap.quantity), 10) || 1);
       const price = Math.max(0, parseFloat(getVal(colMap.price)) || 0);
+      const place = colMap.place ? getVal(colMap.place) : '';
       const rowNet = Math.max(0, parseFloat(getVal(colMap.netInvoiceAmount)) || 0);
       const rowAdvance = Math.max(0, parseFloat(getVal(colMap.advanceAmount)) || 0);
       const rowMethod = getVal(colMap.paymentMethod) || 'Cash';
@@ -1281,6 +1379,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
         quantity,
         unitCost: price,
         totalCost: price * quantity,
+        place,
       });
 
       if (rowNet > 0 && grp.netInvoiceAmount === 0) grp.netInvoiceAmount = rowNet;
@@ -1347,6 +1446,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
           lensQuantity: lQty,
           unitCost: item.unitCost,
           totalCost: item.totalCost,
+          place: item.place || '',
         };
       });
 
@@ -1416,6 +1516,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
             quantity: item.quantity,
             frameQuantity: item.productType === 'FRAME' ? item.quantity : 0,
             lensQuantity: item.productType === 'LENS' ? item.quantity : 0,
+            place: item.place || '',
             createdBy: req.user?.username || 'ADMIN',
           });
 
@@ -1442,6 +1543,7 @@ export const importSupplierInvoicesExcel = async (req: AuthRequest, res: Respons
           product.frameQuantity = product.productType === 'FRAME' ? newStock : 0;
           product.lensQuantity = product.productType === 'LENS' ? newStock : 0;
           if (item.unitCost > 0) product.costPrice = item.unitCost;
+          if (item.place) product.place = item.place;
           await product.save();
 
           await InventoryLog.create({

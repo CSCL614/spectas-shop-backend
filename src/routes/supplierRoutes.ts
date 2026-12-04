@@ -14,6 +14,7 @@ import {
   getSupplierStats,
   getSupplierPaymentReceipt,
   exportSupplierInvoicesExcel,
+  downloadSupplierImportTemplate,
   importSupplierInvoicesExcel,
   uploadSupplierDocument,
   getSupplierDocuments,
@@ -67,6 +68,7 @@ router.delete('/documents/:id', deleteSupplierDocument);
 
 router.get('/dashboard/stats', getSupplierStats);
 router.get('/export-excel', exportSupplierInvoicesExcel);
+router.get('/import-template', downloadSupplierImportTemplate);
 router.post('/import-excel', excelUpload.single('file'), importSupplierInvoicesExcel);
 router.get('/receipt/:receiptNumber', getSupplierPaymentReceipt);
 router.get('/products', getSupplierProducts);
