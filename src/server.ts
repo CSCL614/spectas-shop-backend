@@ -3,23 +3,33 @@ import path from 'path';
 import fs from 'fs';
 import { list } from '@vercel/blob';
 
-// Load .env first, then override with .env.local for local development
-dotenv.config();
-const envLocalCandidates = [
-  path.resolve(process.cwd(), '.env.local'),
-  path.resolve(__dirname, '..', '.env.local'),
-];
-for (const candidate of envLocalCandidates) {
-  if (fs.existsSync(candidate)) {
-    dotenv.config({ path: candidate, override: true });
-    break;
+// Load .env first, then override with .env.local for local development only
+if (!process.env.VERCEL) {
+  dotenv.config();
+  const envLocalCandidates = [
+    path.resolve(process.cwd(), '.env.local'),
+    path.resolve(__dirname, '..', '.env.local'),
+  ];
+  for (const candidate of envLocalCandidates) {
+    if (fs.existsSync(candidate)) {
+      dotenv.config({ path: candidate, override: true });
+      break;
+    }
   }
 }
 
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import mongoose from 'mongoose';
 import { connectDB } from './config/db';
-import { seedPredefinedUsers, seedDummySales, migrateStickerNumbersToSTK, seedMasterProductsAndSuppliers } from './utils/seeder';
+import {
+  isDemoSeedEnabled,
+  ensureInitialAdmin,
+  seedPredefinedUsers,
+  seedDummySales,
+  migrateStickerNumbersToSTK,
+  seedMasterProductsAndSuppliers,
+} from './utils/seeder';
 
 import authRoutes from './routes/authRoutes';
 import salesRoutes from './routes/salesRoutes';
@@ -50,13 +60,23 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Health Check
 app.get(['/', '/health', '/api/health'], (_req: Request, res: Response) => {
+  const readyStateMap: Record<number, string> = {
+    0: 'disconnected',
+    1: 'connected',
+    2: 'connecting',
+    3: 'disconnecting',
+  };
+  const readyState = mongoose.connection?.readyState ?? 0;
+  const dbName = readyState === 1 ? (mongoose.connection?.name || 'Unknown') : 'Not Connected';
   res.json({
     status: 'UP',
     service: 'SRI SAI SMART OPTICALS SOFTWARE Backend (Node.js/Express)',
     tagline: 'A Clear Vision for Better Business',
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
-    database: 'SpectaclesShopDB (MongoDB Atlas)',
+    database: dbName,
+    connected: readyState === 1,
+    connectionStatus: readyStateMap[readyState] || 'unknown',
   });
 });
 
@@ -148,10 +168,15 @@ let isInitialized = false;
 export const initApp = async () => {
   if (!isInitialized) {
     await connectDB();
-    await seedPredefinedUsers();
-    await seedDummySales(false);
-    await migrateStickerNumbersToSTK();
-    await seedMasterProductsAndSuppliers();
+    if (isDemoSeedEnabled()) {
+      await seedPredefinedUsers();
+      await seedDummySales(false);
+      await migrateStickerNumbersToSTK();
+      await seedMasterProductsAndSuppliers();
+    } else {
+      await ensureInitialAdmin();
+      await migrateStickerNumbersToSTK();
+    }
     isInitialized = true;
   }
 };
@@ -162,12 +187,14 @@ const startServer = async () => {
     await initApp();
 
     app.listen(PORT, () => {
+      const dbName = mongoose.connection?.name || 'Not Connected';
       console.log(`=======================================================`);
       console.log(` SRI SAI SMART OPTICALS SOFTWARE Backend is running!`);
       console.log(` Tagline: A Clear Vision for Better Business`);
       console.log(` Port:    http://localhost:${PORT}`);
       console.log(` Health:  http://localhost:${PORT}/api/health`);
-      console.log(` Database: MongoDB (SpectaclesShopDB)`);
+      console.log(` Database: MongoDB (${dbName})`);
+      console.log(` Demo Seed: ${isDemoSeedEnabled() ? 'ENABLED (Dev)' : 'DISABLED (Production Isolated)'}`);
       console.log(`=======================================================`);
     });
   } catch (error) {

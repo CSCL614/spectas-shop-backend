@@ -9,7 +9,12 @@ export const connectDB = async () => {
     return;
   }
 
-  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/SpectaclesShopDB';
+  const configuredUri = process.env.MONGODB_URI?.trim();
+  if (!configuredUri && process.env.VERCEL) {
+    throw new Error('MONGODB_URI environment variable is not set in Vercel.');
+  }
+
+  const uri = configuredUri || 'mongodb://127.0.0.1:27017/SpectaclesShopDB';
 
   // Fix for Node.js on Windows resolving MongoDB Atlas SRV records
   if (uri.startsWith('mongodb+srv://')) {
@@ -25,10 +30,10 @@ export const connectDB = async () => {
     const conn = await mongoose.connect(uri, {
       serverSelectionTimeoutMS: 5000,
     });
-    console.log(`[MongoDB] Connected successfully to host: ${conn.connection.host}, database: ${conn.connection.name}`);
+    console.log(`[MongoDB] Connected successfully to database: ${conn.connection.name}`);
     return;
   } catch (error: any) {
-    console.warn(`[MongoDB] Local/remote MongoDB is not reachable on ${uri}`);
+    console.warn('[MongoDB] Configured MongoDB connection failed:', error?.message || 'Connection unreachable');
     if (process.env.VERCEL) {
       console.error('[MongoDB] Running on Vercel, cannot start memory server. Check MONGODB_URI in Vercel environment variables.');
       throw error;

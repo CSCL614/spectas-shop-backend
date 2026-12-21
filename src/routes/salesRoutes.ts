@@ -15,7 +15,7 @@ import {
   getCustomerProfile,
   getSearchSuggestions,
 } from '../controllers/salesController';
-import { seedDummySales } from '../utils/seeder';
+import { seedDummySales, isDemoSeedEnabled } from '../utils/seeder';
 import { authMiddleware, requireAdmin } from '../middlewares/auth';
 import { AuthRequest } from '../types';
 
@@ -31,6 +31,14 @@ router.get('/search-suggestions', getSearchSuggestions);
 router.get('/customer/:identifier', getCustomerProfile);
 
 router.post('/seed-dummy', requireAdmin, async (_req: AuthRequest, res) => {
+  if (!isDemoSeedEnabled()) {
+    res.status(403).json({
+      success: false,
+      message: 'Demo data seeding is disabled in production environment.',
+      data: null,
+    });
+    return;
+  }
   try {
     const count = await seedDummySales(true);
     res.json({ success: true, message: `Seeded ${count} optical orders`, data: { count } });

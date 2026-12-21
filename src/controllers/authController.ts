@@ -185,3 +185,97 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
     res.status(500).json({ success: false, message: error.message, data: null });
   }
 };
+
+// GET /api/auth/setup-status
+export const getSetupStatus = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const userCount = await User.countDocuments();
+    res.json({
+      success: true,
+      message: 'Setup status retrieved',
+      data: { setupRequired: userCount === 0 },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message, data: null });
+  }
+};
+
+// POST /api/auth/setup-initial-admin (One-time setup strictly when 0 users exist)
+export const setupInitialAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const existingCount = await User.countDocuments();
+    if (existingCount > 0) {
+      res.status(403).json({
+        success: false,
+        message: 'Initial Admin account is already configured. Setup can only run once on an empty database.',
+        data: null,
+      });
+      return;
+    }
+
+    const configuredSecret = String(process.env.INITIAL_SETUP_SECRET || '').trim();
+    if (configuredSecret) {
+      const providedSecret = String(req.headers['x-setup-secret'] || req.body?.setupSecret || '').trim();
+      if (!providedSecret || providedSecret !== configuredSecret) {
+        res.status(403).json({
+          success: false,
+          message: 'Invalid or missing setup secret.',
+          data: null,
+        });
+        return;
+      }
+    }
+
+    const { username, password, fullName, email } = req.body;
+    const cleanUsername = String(username || '').trim().toLowerCase();
+    const cleanPassword = String(password || '');
+    const cleanFullName = String(fullName || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (!cleanUsername || !cleanPassword || !cleanFullName || !cleanEmail) {
+      res.status(400).json({
+        success: false,
+        message: 'Full name, username, email, and password are required',
+        data: null,
+      });
+      return;
+    }
+
+    if (cleanPassword.length < 6) {
+      res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long',
+        data: null,
+      });
+      return;
+    }
+
+    const hashedPassword = await bcrypt.hash(cleanPassword, 10);
+    const adminUser = await User.create({
+      username: cleanUsername,
+      password: hashedPassword,
+      fullName: cleanFullName,
+      email: cleanEmail,
+      role: 'ADMIN',
+      active: true,
+    });
+
+    await AuditLog.create({
+      action: 'INITIAL_ADMIN_SETUP',
+      entityType: 'USER',
+      entityId: adminUser._id.toString(),
+      performedBy: adminUser._id.toString(),
+      performedByName: adminUser.fullName,
+      details: `Initial authorized Admin account initialized via one-time setup: ${adminUser.username}`,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Initial Admin account created successfully',
+      data: adminUser.toJSON(),
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message, data: null });
+  }
+};

@@ -3,6 +3,7 @@ import { AuthRequest } from '../types';
 import { Brand } from '../models/Brand';
 import { Sale } from '../models/Sale';
 import { AuditLog } from '../models/AuditLog';
+import { isDemoSeedEnabled } from '../utils/seeder';
 
 const DEFAULT_BRANDS = [
   'Ray-Ban',
@@ -22,6 +23,9 @@ const DEFAULT_BRANDS = [
 ];
 
 export const initBrandsIfNeeded = async (): Promise<void> => {
+  if (!isDemoSeedEnabled()) {
+    return;
+  }
   try {
     const count = await Brand.countDocuments();
     if (count === 0) {

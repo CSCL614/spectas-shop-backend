@@ -66,7 +66,75 @@ const formatDate = (date: Date): string => {
   return date.toISOString().split('T')[0];
 };
 
+export const isProductionEnvironment = (): boolean =>
+  process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
+
+export const isDemoSeedEnabled = (): boolean => {
+  if (isProductionEnvironment()) return false;
+  if (String(process.env.ENABLE_DEMO_SEED || '').trim().toLowerCase() === 'false') return false;
+  return true;
+};
+
+/**
+ * Creates ONLY the first authorized Admin account from environment variables
+ * when the database has zero users and demo seeding is disabled.
+ * Never creates default demo Admin or Sales Executive accounts.
+ */
+export const ensureInitialAdmin = async (): Promise<IUser | null> => {
+  try {
+    const existingUserCount = await User.countDocuments();
+    if (existingUserCount > 0) {
+      return null;
+    }
+
+    const rawUsername = String(process.env.INITIAL_ADMIN_USERNAME || '').trim().toLowerCase();
+    const rawPassword = String(process.env.INITIAL_ADMIN_PASSWORD || '');
+    const rawFullName = String(process.env.INITIAL_ADMIN_FULLNAME || 'System Administrator').trim();
+    const rawEmail = String(process.env.INITIAL_ADMIN_EMAIL || `${rawUsername || 'admin'}@srisaiopticals.com`).trim().toLowerCase();
+
+    if (!rawUsername || !rawPassword) {
+      console.log('[Bootstrap] Database has 0 users. Configure INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD or call /api/auth/setup-initial-admin once.');
+      return null;
+    }
+
+    if (rawPassword.length < 6) {
+      console.warn('[Bootstrap] INITIAL_ADMIN_PASSWORD must be at least 6 characters. Skipping automatic initial Admin creation.');
+      return null;
+    }
+
+    const hashedPassword = await bcrypt.hash(rawPassword, 10);
+    const adminUser = await User.create({
+      username: rawUsername,
+      password: hashedPassword,
+      email: rawEmail,
+      fullName: rawFullName,
+      role: 'ADMIN',
+      active: true,
+    });
+
+    await AuditLog.create({
+      action: 'INITIAL_ADMIN_BOOTSTRAP',
+      entityType: 'USER',
+      entityId: adminUser._id.toString(),
+      performedBy: 'SYSTEM',
+      performedByName: 'System Bootstrap',
+      details: `Created initial authorized Admin account: ${adminUser.username}`,
+      timestamp: new Date().toISOString(),
+    });
+
+    console.log(`[Bootstrap] Initial authorized Admin account created: ${adminUser.username}`);
+    return adminUser;
+  } catch (error) {
+    console.error('[Bootstrap] Error ensuring initial Admin account:', error);
+    return null;
+  }
+};
+
 export const seedPredefinedUsers = async (): Promise<IUser[]> => {
+  if (!isDemoSeedEnabled()) {
+    return [];
+  }
+
   const usersToSeed = [
     {
       username: 'admin',
@@ -117,6 +185,11 @@ export const seedPredefinedUsers = async (): Promise<IUser[]> => {
 };
 
 export const seedDummySales = async (force: boolean = false): Promise<number> => {
+  if (!isDemoSeedEnabled()) {
+    console.log('[Seeder] Demo sales seeding is disabled in this environment.');
+    return await Sale.countDocuments();
+  }
+
   const existingCount = await Sale.countDocuments();
   if (existingCount >= 15 && !force) {
     console.log(`[Seeder] Sales collection already contains ${existingCount} records. Skipping seed.`);
@@ -540,6 +613,11 @@ export const seedDummySales = async (force: boolean = false): Promise<number> =>
 };
 
 export const seedMasterProductsAndSuppliers = async (): Promise<void> => {
+  if (!isDemoSeedEnabled()) {
+    console.log('[Seeder] Demo master products and suppliers seeding is disabled in this environment.');
+    return;
+  }
+
   try {
     const { Product } = await import('../models/Product');
     const { Supplier } = await import('../models/Supplier');
