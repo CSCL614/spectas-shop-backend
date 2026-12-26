@@ -163,74 +163,6 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-const logTempDiagnosticSnapshot = async (): Promise<void> => {
-  if (!process.env.VERCEL || !mongoose.connection?.db) return;
-  try {
-    const client = mongoose.connection.getClient() as any;
-    const db = mongoose.connection.db;
-    const rawCols = await db.listCollections().toArray();
-    const colNames = rawCols
-      .map((c) => c.name)
-      .filter((n) => !n.startsWith('system.'))
-      .sort((a, b) => a.localeCompare(b));
-
-    const collectionCounts: Record<string, number> = {};
-    let totalDocuments = 0;
-    for (const name of colNames) {
-      const cnt = await db.collection(name).countDocuments({});
-      collectionCounts[name] = cnt;
-      totalDocuments += cnt;
-    }
-
-    const users = colNames.includes('users')
-      ? await db
-          .collection('users')
-          .find({}, { projection: { _id: 0, username: 1, role: 1 } })
-          .toArray()
-      : [];
-
-    const rolesCount: Record<string, number> = {};
-    const userMap = new Map<string, string>();
-    for (const u of users) {
-      const role = String(u.role || 'UNKNOWN');
-      rolesCount[role] = (rolesCount[role] || 0) + 1;
-      const uname = String(u.username || '').trim().toLowerCase();
-      if (uname) userMap.set(uname, role);
-    }
-
-    const findAccount = (target: string) => ({
-      exists: userMap.has(target),
-      role: userMap.get(target) || null,
-    });
-
-    const topologyHosts = client?.topology?.description?.servers
-      ? Array.from(client.topology.description.servers.keys())
-      : [];
-
-    console.log(
-      '[DIAG_TEMP_DB_INSPECT]',
-      JSON.stringify({
-        srvHost: client?.options?.srvHost || null,
-        connectedHost: mongoose.connection.host || null,
-        topologyHosts,
-        databaseName: mongoose.connection.name || null,
-        collectionCount: colNames.length,
-        totalDocuments,
-        collectionCounts,
-        userCount: users.length,
-        rolesCount,
-        knownAccounts: {
-          admin: findAccount('admin'),
-          salesperson1: findAccount('salesperson1'),
-          salesperson2: findAccount('salesperson2'),
-        },
-      })
-    );
-  } catch (diagErr: any) {
-    console.error('[DIAG_TEMP_DB_INSPECT_ERR]', diagErr?.message || 'unknown');
-  }
-};
-
 // App initialization helper for both standalone and serverless
 let isInitialized = false;
 export const initApp = async () => {
@@ -245,7 +177,6 @@ export const initApp = async () => {
       await ensureInitialAdmin();
       await migrateStickerNumbersToSTK();
     }
-    await logTempDiagnosticSnapshot();
     isInitialized = true;
   }
 };
